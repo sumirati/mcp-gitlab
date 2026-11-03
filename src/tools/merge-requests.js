@@ -22,10 +22,12 @@ export const ListMergeRequestsSchema = ProjectParamsSchema.extend({
   search: z.string().optional().describe("Search query for title and description"),
   page: z.number().optional().default(1),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Number of MRs per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['iid', 'title', 'state'])"),
 });
 
 export const GetMergeRequestSchema = ProjectParamsSchema.extend({
   merge_request_iid: z.number().describe("The project-scoped merge request number (e.g. 5 for !5)"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['iid', 'title', 'state'])"),
 });
 
 export const CreateMergeRequestSchema = ProjectParamsSchema.extend({
@@ -58,7 +60,8 @@ export const GetMergeRequestChangesSchema = ProjectParamsSchema.extend({
   merge_request_iid: z.number().describe("Merge request IID (e.g. 5 for !5) to get diffs for"),
   file_path: z.string().optional().describe("Filter diffs to a specific single file path"),
   summary_only: z.boolean().optional().default(false).describe("If true, returns only the manifest of changed files without raw diff strings (saves tokens)"),
-  ignore_lockfiles: z.boolean().optional().default(true).describe("If true, automatically filters out dependency lockfiles (e.g. package-lock.json, poetry.lock)"),
+  ignore_lockfiles: z.boolean().optional().default(true).describe("If true, automatically collapses dependency lockfiles and minified assets (default: true)"),
+  include_lockfiles: z.boolean().optional().default(false).describe("If true, overrides ignore_lockfiles and includes full diffs for lockfiles"),
   max_diff_lines: z.number().optional().default(500).describe("Maximum lines of diff per file to return before truncating (default: 500)"),
 });
 
@@ -291,10 +294,8 @@ export const mergeRequestHandlers = {
 
     let changes = res.changes || [];
 
-    // 1. Lockfile filter
-    if (parsed.ignore_lockfiles) {
-      changes = changes.filter((c) => !isLockfile(c.new_path || c.old_path));
-    }
+    // 1. Lockfile policy
+    const collapseLockfiles = parsed.include_lockfiles ? false : parsed.ignore_lockfiles !== false;
 
     // 2. Single file filter
     if (parsed.file_path) {
@@ -328,7 +329,9 @@ export const mergeRequestHandlers = {
     // 4. Truncation capped diffs
     const formattedChanges = changes.map((c) => {
       let diff = c.diff || "";
-      if (parsed.max_diff_lines > 0) {
+      if (collapseLockfiles && isLockfile(c.new_path || c.old_path)) {
+        diff = `[... Diff collapsed for lockfile: ${c.new_path || c.old_path}. Pass include_lockfiles: true to view full diff ...]`;
+      } else if (parsed.max_diff_lines > 0) {
         const lines = diff.split("\n");
         if (lines.length > parsed.max_diff_lines) {
           diff =

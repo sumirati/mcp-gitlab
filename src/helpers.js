@@ -390,6 +390,9 @@ export const LOCKFILES = new Set([
   "go.sum",
   "mix.lock",
   "podfile.lock",
+  "bun.lockb",
+  "bun.lock",
+  "flake.lock",
 ]);
 
 export function isLockfile(filePath) {
@@ -445,6 +448,48 @@ export function projectOutput(val, depth = 0, maxDepth = 32) {
   }
 
   return result;
+}
+
+/**
+ * Selective field projection filter.
+ * Projects only specified keys on objects, arrays of objects, or wrapped collections.
+ */
+export function filterFields(data, fields) {
+  if (!fields || !Array.isArray(fields) || fields.length === 0) return data;
+  if (!data || typeof data !== "object") return data;
+
+  const fieldSet = new Set(fields.map((f) => String(f).trim()));
+
+  const pickFields = (obj) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return obj;
+    const picked = {};
+    for (const key of fieldSet) {
+      if (key in obj) {
+        picked[key] = obj[key];
+      }
+    }
+    return picked;
+  };
+
+  if (Array.isArray(data)) {
+    return data.map(pickFields);
+  }
+
+  const collectionKeys = [
+    "items", "issues", "merge_requests", "pipelines", "commits", "jobs",
+    "branches", "releases", "tags", "members", "variables", "notes",
+    "discussions", "projects", "groups", "snippets"
+  ];
+  for (const collKey of collectionKeys) {
+    if (Array.isArray(data[collKey])) {
+      return {
+        ...(data.pagination ? { pagination: data.pagination } : {}),
+        [collKey]: data[collKey].map(pickFields),
+      };
+    }
+  }
+
+  return pickFields(data);
 }
 
 /**
@@ -723,6 +768,63 @@ export const ACTION_FORMATTERS = {
   get_project: formatProjectMarkdown,
   get_commit: formatCommitDetailsMarkdown,
 };
+
+/**
+ * Renders custom field projection as clean, token-saving Markdown
+ */
+export function formatFieldsMarkdown(data, fields, actionName) {
+  if (!data) return "_No data._";
+  const fieldList = Array.isArray(fields) ? fields.map((f) => String(f).trim()) : [];
+  if (fieldList.length === 0) return jsonToMarkdown(data, actionName);
+
+  let items = null;
+  let pagination = null;
+  if (Array.isArray(data)) {
+    items = data;
+  } else if (typeof data === "object") {
+    pagination = data.pagination;
+    const collectionKeys = [
+      "items", "issues", "merge_requests", "pipelines", "commits", "jobs",
+      "branches", "releases", "tags", "members", "variables", "notes",
+      "discussions", "projects", "groups", "snippets"
+    ];
+    for (const collKey of collectionKeys) {
+      if (Array.isArray(data[collKey])) {
+        items = data[collKey];
+        break;
+      }
+    }
+  }
+
+  if (items) {
+    const prefix = pagination ? formatPaginationPrefix(actionName || "Results", pagination) : "";
+    const columns = fieldList.map((f) => ({
+      header: f,
+      get: (item) => {
+        const val = item[f];
+        if (val === null || val === undefined) return "-";
+        if (typeof val === "object") return Array.isArray(val) ? val.join(", ") : JSON.stringify(val);
+        return String(val);
+      },
+    }));
+    return prefix + renderMarkdownTable(items, columns);
+  }
+
+  let md = `### ${actionName || "Result"}\n\n`;
+  for (const f of fieldList) {
+    if (f in data) {
+      const val = data[f];
+      const displayVal =
+        val === null || val === undefined
+          ? "-"
+          : typeof val === "object"
+          ? `\`${JSON.stringify(val)}\``
+          : String(val);
+      md += `- **${f}**: ${displayVal}\n`;
+    }
+  }
+  return md;
+}
 
 /**
  * Converts structured JSON/object responses into clean, compact, token-saving Markdown

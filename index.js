@@ -57,22 +57,37 @@ const DEFAULT_FORMAT = process.env.MCP_OUTPUT_FORMAT === "json" ? "json" : "mark
 const ExecuteActionSchema = z.object({
   action: z
     .string()
+    .optional()
     .describe(
       "The exact GitLab action name to execute (e.g. 'create_merge_request', 'list_pipelines', 'trigger_push_mirror_sync')"
     ),
+  action_name: z.string().optional().describe("Alias for action"),
+  ActionName: z.string().optional().describe("Alias for action"),
   parameters: z
-    .record(z.any())
+    .union([z.record(z.any()), z.string()])
     .optional()
     .describe("Key-value parameters for the designated action (as discovered from gitlab_find_actions)"),
   params: z
-    .record(z.any())
+    .union([z.record(z.any()), z.string()])
     .optional()
     .describe("Alias for parameters (for cross-client compatibility)"),
+  arguments: z
+    .union([z.record(z.any()), z.string()])
+    .optional()
+    .describe("Alias for parameters (for generic MCP client compatibility)"),
+  Arguments: z
+    .union([z.record(z.any()), z.string()])
+    .optional()
+    .describe("Alias for parameters (for generic MCP client compatibility)"),
   format: z
     .enum(["json", "markdown"])
     .optional()
     .default(DEFAULT_FORMAT)
     .describe("Output format: 'markdown' (default, token-optimized compact table/text for LLM) or 'json' (structured JSON)"),
+  fields: z
+    .array(z.string())
+    .optional()
+    .describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['iid', 'title', 'state'])"),
 });
 
 const META_TOOLS = [
@@ -128,7 +143,7 @@ function formatResult(result) {
 const server = new Server(
   {
     name: "@sumirati/mcp-gitlab",
-    version: "3.2.0",
+    version: "3.3.0",
   },
   {
     capabilities: {
@@ -160,19 +175,42 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
 
     if (name === "gitlab_execute_action") {
-      const parsed = ExecuteActionSchema.parse(args || {});
-      const actionParams = parsed.parameters || parsed.params || {};
-      const result = await executeAction(parsed.action, actionParams, { format: parsed.format });
+      const actionName = args?.action || args?.action_name || args?.ActionName;
+      if (!actionName) {
+        throw new Error("Missing required 'action' name to execute.");
+      }
+      let actionParams = args?.parameters ?? args?.params ?? args?.arguments ?? args?.Arguments ?? args?.args ?? {};
+      if (typeof actionParams === "string") {
+        try {
+          actionParams = JSON.parse(actionParams);
+        } catch {
+          actionParams = {};
+        }
+      }
+      const parsed = ExecuteActionSchema.parse({
+        action: actionName,
+        parameters: actionParams,
+        format: args?.format,
+        fields: args?.fields,
+      });
+      const result = await executeAction(parsed.action, parsed.parameters || {}, {
+        format: parsed.format,
+        fields: parsed.fields,
+      });
       return formatResult(result);
     }
 
     // Direct invocation: handles eager tools AND graceful fallback if any catalog action is called directly
-    const result = await executeAction(name, args || {}, { format: args?.format });
+    const result = await executeAction(name, args || {}, {
+      format: args?.format,
+      fields: args?.fields,
+    });
     return formatResult(result);
   } catch (error) {
     if (error instanceof z.ZodError) {
+      const issues = error.issues || error.errors || [];
       throw new Error(
-        `Invalid arguments for '${name}': ${error.errors.map((e) => `${e.path.join(".")}: ${e.message}`).join(", ")}`
+        `Invalid arguments for '${name}': ${issues.map((e) => `${e.path?.join(".") || "parameter"}: ${e.message}`).join(", ")}`
       );
     }
     throw error;
@@ -185,7 +223,7 @@ async function runServer() {
   const modeStr = isReadOnly() ? " [READ-ONLY MODE: mutating tools disabled]" : "";
   const legacyStr = shouldExposeAllTools() ? " [LEGACY MODE: all tools exposed]" : " [HYBRID 5-TOOL MODE]";
   console.error(
-    `GitLab MCP Server v3.2.0 running on stdio (${getCatalogSize()} actions in catalog)${modeStr}${legacyStr}`
+    `GitLab MCP Server v3.3.0 running on stdio (${getCatalogSize()} actions in catalog)${modeStr}${legacyStr}`
   );
 }
 

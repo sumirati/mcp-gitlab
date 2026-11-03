@@ -8,17 +8,22 @@ import {
   getEagerTools,
   getAllTools,
   getCatalogSize,
+  ACTION_ALIASES,
+  FAST_PATH_ACTIONS,
 } from "../src/catalog.js";
 import {
   jsonToMarkdown,
   isLockfile,
+  filterFields,
+  formatFieldsMarkdown,
+  LOCKFILES,
   ACTION_FORMATTERS,
 } from "../src/helpers.js";
 import { ListCommitsSchema } from "../src/tools/commits.js";
 import { ListMergeRequestsSchema } from "../src/tools/merge-requests.js";
 import { syncReadme } from "../scripts/gen-docs.js";
 
-console.log("--- Starting @sumirati/mcp-gitlab v3.2.0 Architecture Validation ---");
+console.log("--- Starting @sumirati/mcp-gitlab v3.3.0 Architecture Validation ---");
 
 // 1. Catalog count check (exact: 90 actions across 14 domains)
 const catalogSize = getCatalogSize();
@@ -31,9 +36,9 @@ assert.strictEqual(Object.keys(emptyOverview.available_domains).length, 14, "Exp
 // 2. Eager tools check
 const eagerTools = getEagerTools();
 console.log(`[PASS] Eager tools count: ${eagerTools.length}`);
-assert.strictEqual(eagerTools.length, 3, "Expected exactly 3 eager tools");
+assert.strictEqual(eagerTools.length, 4, "Expected exactly 4 eager tools");
 const eagerNames = eagerTools.map((t) => t.name).sort();
-assert.deepStrictEqual(eagerNames, ["get_commit", "get_file_contents", "get_project"]);
+assert.deepStrictEqual(eagerNames, ["get_commit", "get_file_contents", "get_job_trace", "get_project"]);
 console.log("       Eager tools:", eagerNames.join(", "));
 
 // 3. Find actions - runner search
@@ -114,6 +119,90 @@ const pushActionResults = findActions({ query: "push_files", format: "json" });
 assert(pushActionResults.actions.map((a) => a.action).includes("push_files"), "Missing push_files");
 assert.strictEqual(pushActionResults.actions[0].mutating, true, "push_files must be marked mutating");
 console.log("[PASS] Atomic multi-file commit actions (create_commit & push_files) verified in catalog");
+
+// 9d. CreateRepositorySchema import_url & mirror support
+import { CreateRepositorySchema } from "../src/tools/repositories.js";
+const repoWithImport = CreateRepositorySchema.parse({
+  name: "my-imported-repo",
+  import_url: "https://github.com/foo/bar.git",
+  mirror: true,
+});
+assert.strictEqual(repoWithImport.import_url, "https://github.com/foo/bar.git");
+assert.strictEqual(repoWithImport.mirror, true);
+console.log("[PASS] CreateRepositorySchema import_url and mirror flags verified");
+
+// 9e. Phase 1 Token Economy: Selective Field Projection & Extended Lockfile Truncation
+assert(isLockfile("bun.lockb"), "bun.lockb must be recognized as lockfile");
+assert(isLockfile("bun.lock"), "bun.lock must be recognized as lockfile");
+assert(isLockfile("flake.lock"), "flake.lock must be recognized as lockfile");
+assert(isLockfile("dist/bundle.min.js"), "minified js must be recognized as lockfile");
+
+// filterFields tests
+const rawItems = [
+  { iid: 1, title: "Feature A", state: "opened", author: "alice", description: "Long text..." },
+  { iid: 2, title: "Bug B", state: "closed", author: "bob", description: "Another text..." },
+];
+const projectedItems = filterFields(rawItems, ["iid", "title", "state"]);
+assert.deepStrictEqual(projectedItems, [
+  { iid: 1, title: "Feature A", state: "opened" },
+  { iid: 2, title: "Bug B", state: "closed" },
+]);
+
+const rawSingle = { id: 42, name: "my-project", web_url: "https://...", visibility: "private", stars: 10 };
+const projectedSingle = filterFields(rawSingle, ["id", "name"]);
+assert.deepStrictEqual(projectedSingle, { id: 42, name: "my-project" });
+
+// formatFieldsMarkdown tests
+const fieldsMd = formatFieldsMarkdown(projectedItems, ["iid", "title", "state"], "list_issues");
+assert(fieldsMd.includes("| iid | title | state |"), "Expected custom dynamic markdown header");
+assert(fieldsMd.includes("| 1 | Feature A | opened |"), "Expected projected row in markdown table");
+
+const singleMd = formatFieldsMarkdown(projectedSingle, ["id", "name"], "get_project");
+assert(singleMd.includes("- **id**: 42"), "Expected single entity projected field");
+assert(singleMd.includes("- **name**: my-project"), "Expected single entity projected field");
+
+console.log("[PASS] Phase 1 Token Economy: filterFields & formatFieldsMarkdown verified");
+
+// 9f. Phase 2 Fast-Path Actions & Semantic Alias Dispatch
+assert(ACTION_ALIASES.search_issues === "list_issues", "search_issues alias must map to list_issues");
+assert(ACTION_ALIASES.create_project === "create_repository", "create_project alias must map to create_repository");
+assert(ACTION_ALIASES.run_pipeline === "create_pipeline", "run_pipeline alias must map to create_pipeline");
+assert(ACTION_ALIASES.get_job_logs === "get_job_trace", "get_job_logs alias must map to get_job_trace");
+assert(ACTION_ALIASES.get_mr === "get_merge_request", "get_mr alias must map to get_merge_request");
+assert(ACTION_ALIASES.create_issue_comment === "create_issue_note", "create_issue_comment alias must map to create_issue_note");
+
+// findActions alias boost
+const searchIssuesQuery = findActions({ query: "search_issues", format: "json" });
+assert.strictEqual(searchIssuesQuery.actions[0].action, "list_issues", "search_issues query must rank list_issues #1");
+
+const createProjFastQuery = findActions({ query: "create_project", format: "json" });
+assert.strictEqual(createProjFastQuery.actions[0].action, "create_repository", "create_project query must rank create_repository #1");
+
+// Empty findActions fast-path discovery table
+const emptyMd = findActions({ format: "markdown" });
+assert(emptyMd.includes("### Fast-Path Daily Driver Actions"), "Expected fast-path table in empty findActions markdown");
+assert(emptyMd.includes("`list_issues`"), "Expected list_issues in fast-path actions table");
+assert(emptyMd.includes("`create_commit`"), "Expected create_commit in fast-path actions table");
+
+console.log("[PASS] Phase 2 Fast-Path Actions & Semantic Aliases verified");
+
+// 9g. 1-Turn Debugging Shortcut: GetJobTraceSchema with pipeline_id
+import { GetJobTraceSchema } from "../src/tools/pipelines.js";
+const traceWithJob = GetJobTraceSchema.parse({ project_id: 31, job_id: 101 });
+assert.strictEqual(traceWithJob.job_id, 101);
+
+const traceWithPipe = GetJobTraceSchema.parse({ project_id: 31, pipeline_id: 999 });
+assert.strictEqual(traceWithPipe.pipeline_id, 999);
+assert.strictEqual(traceWithPipe.job_id, undefined);
+
+let caughtNoJobOrPipe = false;
+try {
+  GetJobTraceSchema.parse({ project_id: 31 });
+} catch {
+  caughtNoJobOrPipe = true;
+}
+assert(caughtNoJobOrPipe, "GetJobTraceSchema must reject when both job_id and pipeline_id are missing");
+console.log("[PASS] 1-Turn Debugging Shortcut (GetJobTraceSchema pipeline_id auto-resolution) verified");
 
 // 10. Smart format: default markdown output support with 5-column Parameters signature
 const mdResults = findActions({ query: "runner" }); // default is markdown
@@ -486,7 +575,11 @@ console.log(`[PASS] Zero GitHub API cross-contamination verified across ${filesT
 const hasPublisher = spawnSync("which", ["mcp-publisher"]).status === 0 || fs.existsSync(`${process.env.HOME}/bin/mcp-publisher`);
 if (hasPublisher) {
   const pubCmd = spawnSync("which", ["mcp-publisher"]).status === 0 ? "mcp-publisher" : `${process.env.HOME}/bin/mcp-publisher`;
-  const pubCheck = spawnSync(pubCmd, ["validate"], { stdio: "pipe", encoding: "utf8" });
+  const pubCheck = spawnSync(pubCmd, ["validate"], {
+    cwd: new URL("..", import.meta.url).pathname,
+    stdio: "pipe",
+    encoding: "utf8",
+  });
   if (pubCheck.status === 0) {
     console.log("[PASS] mcp-publisher validate passed against official MCP registry");
   } else {
@@ -496,4 +589,4 @@ if (hasPublisher) {
   console.log("[SKIP] mcp-publisher not found in PATH, skipping live remote registry check");
 }
 
-console.log("\nALL @sumirati/mcp-gitlab v3.2.0 CHECKS PASSED SUCCESSFULLY!");
+console.log("\nALL @sumirati/mcp-gitlab v3.3.0 CHECKS PASSED SUCCESSFULLY!");

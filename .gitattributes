@@ -1,0 +1,6 @@
+# Git CLI Token Hygiene
+package-lock.json -diff
+pnpm-lock.yaml    -diff
+yarn.lock         -diff
+*.min.js          -diff
+*.map             -diff

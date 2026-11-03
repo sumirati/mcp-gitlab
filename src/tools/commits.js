@@ -15,6 +15,7 @@ export const ListCommitsSchema = ProjectParamsSchema.extend({
   with_message: z.boolean().optional().default(false).describe("If true, includes full multi-paragraph commit message body. Default is false (headline only) to conserve tokens."),
   page: z.number().optional().default(1).describe("Page number for pagination (default: 1)"),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Number of commits per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['short_id', 'title', 'authored_date'])"),
 });
 
 export const GetCommitSchema = ProjectParamsSchema.extend({
@@ -23,6 +24,8 @@ export const GetCommitSchema = ProjectParamsSchema.extend({
   file_path: z.string().optional().describe("Filter diffs to only this specific file (prevents token blowout on large multi-file commits)"),
   max_diff_lines: z.number().optional().default(500).describe("Maximum lines of diff text to return per file (default: 500)"),
   ignore_lockfiles: z.boolean().optional().default(true).describe("If true, automatically collapses diffs for lockfiles and minified assets (default: true)"),
+  include_lockfiles: z.boolean().optional().default(false).describe("If true, overrides ignore_lockfiles and includes full diffs for lockfiles"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['short_id', 'title', 'stats'])"),
   format: z.enum(["json", "markdown"]).optional().default("markdown").describe("Output format: 'markdown' (default) or 'json'"),
 });
 
@@ -103,10 +106,11 @@ export const commitHandlers = {
         filteredDiffs = filteredDiffs.slice(0, 10);
       }
 
+      const collapseLockfiles = parsed.include_lockfiles ? false : parsed.ignore_lockfiles !== false;
       result.diffs = filteredDiffs.map((d) => {
         let diffText = d.diff;
-        if (parsed.ignore_lockfiles !== false && isLockfile(d.new_path || d.old_path)) {
-          diffText = `[... Diff collapsed for lockfile: ${d.new_path || d.old_path}. Pass ignore_lockfiles: false to view full diff ...]`;
+        if (collapseLockfiles && isLockfile(d.new_path || d.old_path)) {
+          diffText = `[... Diff collapsed for lockfile: ${d.new_path || d.old_path}. Pass include_lockfiles: true to view full diff ...]`;
         } else if (parsed.max_diff_lines > 0) {
           const lines = diffText.split("\n");
           if (lines.length > parsed.max_diff_lines) {

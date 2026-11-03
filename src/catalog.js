@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isReadOnly } from "./client.js";
-import { projectOutput, jsonToMarkdown } from "./helpers.js";
+import { projectOutput, jsonToMarkdown, filterFields, formatFieldsMarkdown } from "./helpers.js";
 
 import { repositoryTools, repositoryHandlers } from "./tools/repositories.js";
 import { branchTools, branchHandlers } from "./tools/branches.js";
@@ -49,6 +49,63 @@ export const DOMAIN_ALIASES = {
   groups: "user",
   group: "user",
 };
+
+export const ACTION_ALIASES = {
+  // Issues & Notes
+  search_issues: "list_issues",
+  get_issue_comments: "list_issue_notes",
+  list_issue_comments: "list_issue_notes",
+  get_issue_comment: "list_issue_notes",
+  add_issue_comment: "create_issue_note",
+  create_issue_comment: "create_issue_note",
+
+  // Merge Requests
+  search_merge_requests: "list_merge_requests",
+  search_mrs: "list_merge_requests",
+  list_mr: "list_merge_requests",
+  list_mrs: "list_merge_requests",
+  get_mr: "get_merge_request",
+  create_mr: "create_merge_request",
+  get_mr_changes: "get_merge_request_changes",
+  get_mr_diff: "get_merge_request_changes",
+  get_merge_request_diff: "get_merge_request_changes",
+
+  // Repositories & Projects
+  create_project: "create_repository",
+  list_projects: "search_repositories",
+  search_projects: "search_repositories",
+
+  // Pipelines & CI
+  run_pipeline: "create_pipeline",
+  trigger_pipeline: "create_pipeline",
+  get_pipeline_jobs: "list_pipeline_jobs",
+  get_job_logs: "get_job_trace",
+  get_job_log: "get_job_trace",
+  get_trace: "get_job_trace",
+
+  // Mirrors
+  sync_push_mirror: "trigger_push_mirror_sync",
+  sync_mirror: "trigger_push_mirror_sync",
+};
+
+export const FAST_PATH_ACTIONS = [
+  { action: "list_issues", domain: "issues", summary: "Query & filter project issues (state, labels, milestone, per_page, fields)" },
+  { action: "get_issue", domain: "issues", summary: "Inspect single issue details & description (project_id, issue_iid, fields)" },
+  { action: "create_issue", domain: "issues", summary: "Open new issue with title, description, labels, milestone" },
+  { action: "create_issue_note", domain: "issues", summary: "Post review comment / note / progress update to issue" },
+  { action: "list_merge_requests", domain: "merge-requests", summary: "List merge requests with state, author, reviewer, fields" },
+  { action: "get_merge_request", domain: "merge-requests", summary: "Inspect single MR status, mergeability, approval state" },
+  { action: "get_merge_request_changes", domain: "merge-requests", summary: "Inspect MR code diffs with smart lockfile collapsing" },
+  { action: "create_merge_request", domain: "merge-requests", summary: "Create new MR from source to target branch" },
+  { action: "list_pipelines", domain: "pipelines", summary: "List CI/CD pipelines by ref or status (running, success, failed)" },
+  { action: "list_pipeline_jobs", domain: "pipelines", summary: "List jobs in pipeline to identify failing build/test step" },
+  { action: "get_job_trace", domain: "pipelines", summary: "Extract failure logs & stack traces with smart tailing" },
+  { action: "create_pipeline", domain: "pipelines", summary: "Trigger a new pipeline on branch/tag with custom variables" },
+  { action: "create_commit", domain: "repositories", summary: "Atomic multi-file commit on remote branch without local git clone" },
+  { action: "search_repositories", domain: "repositories", summary: "Search projects by name, path, or group namespace" },
+  { action: "create_repository", domain: "repositories", summary: "Create new project with optional import_url & mirror sync" },
+  { action: "trigger_push_mirror_sync", domain: "enterprise", summary: "Force immediate remote push mirror sync" },
+];
 
 // Build flattened catalog map
 export const ACTION_CATALOG = new Map();
@@ -117,7 +174,16 @@ function formatCompactParameters(parameters) {
 
 function formatActionsAsMarkdown(result) {
   if (result.message) {
-    let md = `## GitLab Action Catalog\n\n${result.message}\n\n### Available Domains\n\n`;
+    let md = `## GitLab Action Catalog\n\n${result.message}\n\n`;
+    if (result.fast_path_actions && Array.isArray(result.fast_path_actions)) {
+      md += `### Fast-Path Daily Driver Actions (Invoke directly via gitlab_execute_action)\n\n`;
+      md += `| Action | Domain | Summary |\n| :--- | :--- | :--- |\n`;
+      for (const f of result.fast_path_actions) {
+        md += `| \`${f.action}\` | ${f.domain} | ${f.summary} |\n`;
+      }
+      md += `\n`;
+    }
+    md += `### Available Domains\n\n`;
     for (const [d, count] of Object.entries(result.available_domains || {})) {
       md += `- **${d}**: ${count} actions\n`;
     }
@@ -167,7 +233,9 @@ export function findActions({ query, domain, page = 1, per_page = 15, format = "
         "get_file_contents (project_id, file_path, [ref])",
         "get_project (project_id, [statistics])",
         "get_commit (project_id, sha, [file_path], [max_diff_lines])",
+        "get_job_trace (project_id, [job_id], [pipeline_id], [tail_lines], [smart_failure])",
       ],
+      fast_path_actions: FAST_PATH_ACTIONS,
       usage_hint: "Call gitlab_find_actions(query: 'merge request') or gitlab_find_actions(domain: 'pipelines') to inspect parameter signatures.",
     };
     return format === "markdown" ? formatActionsAsMarkdown(overview) : overview;
@@ -176,6 +244,7 @@ export function findActions({ query, domain, page = 1, per_page = 15, format = "
   // Filter / rank by query
   if (query && query.trim() !== "") {
     const q = query.trim().toLowerCase();
+    const aliasTarget = ACTION_ALIASES[q];
     const scored = entries
       .map((entry) => {
         let score = 0;
@@ -183,6 +252,7 @@ export function findActions({ query, domain, page = 1, per_page = 15, format = "
         const title = entry.title.toLowerCase();
         const desc = entry.description.toLowerCase();
 
+        if (aliasTarget && name === aliasTarget) score += 150;
         if (name === q) score += 100;
         else if (name.startsWith(q)) score += 50;
         else if (name.includes(q)) score += 30;
@@ -236,7 +306,8 @@ export function findActions({ query, domain, page = 1, per_page = 15, format = "
  * Execute an action from the catalog with input validation and projection
  */
 export async function executeAction(actionName, params = {}, options = {}) {
-  const entry = CATALOG.get(actionName);
+  const resolvedAction = ACTION_ALIASES[actionName] || actionName;
+  const entry = CATALOG.get(resolvedAction);
   if (!entry) {
     const available = Array.from(CATALOG.keys())
       .filter((k) => k.includes(actionName) || actionName.includes(k.split("_")[0]))
@@ -249,20 +320,29 @@ export async function executeAction(actionName, params = {}, options = {}) {
 
   if (isReadOnly() && entry.mutating) {
     throw new Error(
-      `GitLab MCP server is running in read-only mode (GITLAB_READ_ONLY=true). Action '${actionName}' is a mutating operation and cannot be executed.`
+      `GitLab MCP server is running in read-only mode (GITLAB_READ_ONLY=true). Action '${resolvedAction}' is a mutating operation and cannot be executed.`
     );
   }
 
   if (!entry.handler) {
-    throw new Error(`Handler not implemented for action '${actionName}'`);
+    throw new Error(`Handler not implemented for action '${resolvedAction}'`);
   }
 
   try {
     const rawResult = await entry.handler(params || {});
     const projected = projectOutput(rawResult);
-    const finalResult = projected !== undefined ? projected : rawResult;
+    let finalResult = projected !== undefined ? projected : rawResult;
+    const requestedFields = params?.fields || options?.fields;
     const defaultFormat = process.env.MCP_OUTPUT_FORMAT === "json" ? "json" : "markdown";
     const requestedFormat = options.format || (params && params.format) || defaultFormat;
+
+    if (Array.isArray(requestedFields) && requestedFields.length > 0) {
+      finalResult = filterFields(finalResult, requestedFields);
+      if (requestedFormat === "markdown") {
+        return formatFieldsMarkdown(finalResult, requestedFields, actionName);
+      }
+    }
+
     if (requestedFormat === "markdown") {
       return jsonToMarkdown(finalResult, actionName);
     }
@@ -271,7 +351,7 @@ export async function executeAction(actionName, params = {}, options = {}) {
     if (error instanceof z.ZodError) {
       const issues = error.issues || error.errors || [];
       throw new Error(
-        `Invalid parameters for '${actionName}': ${issues.map((e) => `${e.path.join(".")}: ${e.message}`).join(", ")}`
+        `Invalid parameters for '${actionName}': ${issues.map((e) => `${e.path?.join(".") || "parameter"}: ${e.message}`).join(", ")}`
       );
     }
     throw error;
@@ -279,10 +359,10 @@ export async function executeAction(actionName, params = {}, options = {}) {
 }
 
 /**
- * Returns the 3 designated Eager Daily Driver tools
+ * Returns the 4 designated Eager Daily Driver tools
  */
 export function getEagerTools() {
-  const eagerNames = ["get_file_contents", "get_project", "get_commit"];
+  const eagerNames = ["get_file_contents", "get_project", "get_commit", "get_job_trace"];
   return eagerNames
     .map((name) => CATALOG.get(name))
     .filter(Boolean)

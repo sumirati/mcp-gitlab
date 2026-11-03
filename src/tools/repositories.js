@@ -10,10 +10,12 @@ export const SearchRepositoriesSchema = z.object({
   group: z.union([z.string(), z.number()]).optional().describe("Optional group ID or path (e.g. 'buggycode' or 3) to filter repositories strictly within that group"),
   page: z.number().optional().default(1).describe("Page number for pagination (default: 1)"),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Number of results per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['id', 'name', 'path_with_namespace'])"),
 });
 
 export const GetProjectSchema = ProjectParamsSchema.extend({
   statistics: z.boolean().optional().default(false).describe("Include project repository and storage statistics"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['id', 'name', 'ssh_url_to_repo'])"),
   format: z.enum(["json", "markdown"]).optional().default("markdown").describe("Output format: 'markdown' (default) or 'json'"),
 });
 
@@ -28,6 +30,8 @@ export const CreateRepositorySchema = z.object({
   visibility: z.enum(["private", "internal", "public"]).optional().default("internal").describe("Visibility level"),
   initialize_with_readme: z.boolean().optional().default(false).describe("Initialize the new project with a README.md file (default: false for empty repos)"),
   default_branch: z.string().optional().describe("Default branch name (e.g. 'main')"),
+  import_url: z.string().url().optional().describe("Remote Git URL to clone/import the repository from upon creation (e.g. 'https://github.com/foo/bar.git')"),
+  mirror: z.boolean().optional().describe("If true and import_url is provided, sets up pull mirroring from the remote repository"),
 });
 
 export const UpdateProjectSchema = ProjectParamsSchema.extend({
@@ -111,7 +115,7 @@ export const repositoryTools = [
   {
     name: "create_repository",
     title: "Create Repository",
-    description: "Create a new GitLab project/repository under your personal namespace or a designated group. Use when provisioning new codebases or initializing repositories. Side effect: creates a new GitLab project immediately. Do NOT use to duplicate existing projects; use 'fork_repository' instead.",
+    description: "Create a new GitLab project/repository under your personal namespace or a designated group. Supports remote repository importing via 'import_url' and pull mirroring via 'mirror'. Use when provisioning new codebases or initializing repositories. Side effect: creates a new GitLab project immediately. Do NOT use to duplicate existing projects; use 'fork_repository' instead.",
     inputSchema: zodToJsonSchema(CreateRepositorySchema),
     mutating: true,
   },
@@ -203,6 +207,8 @@ export const repositoryHandlers = {
       ...(parsed.visibility ? { visibility: parsed.visibility } : {}),
       ...(parsed.initialize_with_readme !== undefined ? { initialize_with_readme: parsed.initialize_with_readme } : {}),
       ...(parsed.default_branch ? { default_branch: parsed.default_branch } : {}),
+      ...(parsed.import_url ? { import_url: parsed.import_url } : {}),
+      ...(parsed.mirror !== undefined ? { mirror: parsed.mirror } : {}),
     };
 
     if (parsed.namespace !== undefined) {

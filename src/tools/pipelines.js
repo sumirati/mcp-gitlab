@@ -17,10 +17,12 @@ export const ListPipelinesSchema = ProjectParamsSchema.extend({
   sort: z.enum(["asc", "desc"]).optional().default("desc").describe("Sort direction (default: desc)"),
   page: z.number().optional().default(1).describe("Page number for pagination (default: 1)"),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Number of pipelines per page (default: 10, max: 100)"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['id', 'status', 'ref', 'sha'])"),
 });
 
 export const GetPipelineSchema = ProjectParamsSchema.extend({
   pipeline_id: z.number().describe("Numeric ID of the pipeline"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['id', 'status', 'duration'])"),
 });
 
 export const CreatePipelineSchema = ProjectParamsSchema.extend({
@@ -60,7 +62,8 @@ export const GetJobSchema = ProjectParamsSchema.extend({
 });
 
 export const GetJobTraceSchema = ProjectParamsSchema.extend({
-  job_id: z.number().describe("Numeric ID of the build or test job"),
+  job_id: z.number().optional().describe("Numeric ID of the build or test job (optional if pipeline_id is provided)"),
+  pipeline_id: z.number().optional().describe("Numeric pipeline ID to auto-resolve and trace the failing/active job in a single turn"),
   tail_lines: z
     .number()
     .optional()
@@ -76,6 +79,8 @@ export const GetJobTraceSchema = ProjectParamsSchema.extend({
     .optional()
     .default(true)
     .describe("Automatically detect and extract the failure stack trace / error block with context lines instead of only blind tailing (default: true)"),
+}).refine((data) => data.job_id !== undefined || data.pipeline_id !== undefined, {
+  message: "Either 'job_id' or 'pipeline_id' must be provided.",
 });
 
 export const GetJobArtifactFileSchema = ProjectParamsSchema.extend({
@@ -138,7 +143,7 @@ export const pipelineTools = [
   {
     name: "get_job_trace",
     title: "Get Job Terminal Trace Log",
-    description: "Retrieve the raw terminal console output log for a specific CI/CD job with configurable tailing (tail_lines). Use to inspect compilation errors, stack traces, and test assertion failures without overflowing context. Do NOT use to inspect structured JUnit test suites; use 'get_pipeline_test_report' instead.",
+    description: "Retrieve terminal console output for a CI/CD job with smart failure extraction. Accepts 'job_id' or pass 'pipeline_id' directly to auto-detect and trace the failing job in a single turn. Strips ANSI escapes and extracts failure stack traces.",
     inputSchema: zodToJsonSchema(GetJobTraceSchema),
   },
   {
@@ -257,7 +262,28 @@ export const pipelineHandlers = {
   get_job_trace: async (args) => {
     const parsed = GetJobTraceSchema.parse(args);
     const pId = formatProjectId(parsed.project_id);
-    const rawLog = await gitlabRequest(`/projects/${pId}/jobs/${parsed.job_id}/trace`, {}, "text");
+    let targetJobId = parsed.job_id;
+
+    if (!targetJobId && parsed.pipeline_id) {
+      // 1-turn shortcut: Auto-resolve failing (or active) job from pipeline
+      const jobsRes = await gitlabRequest(`/projects/${pId}/pipelines/${parsed.pipeline_id}/jobs?per_page=50`);
+      const jobsList = Array.isArray(jobsRes?.items) ? jobsRes.items : (Array.isArray(jobsRes) ? jobsRes : []);
+      if (jobsList.length === 0) {
+        throw new Error(`No jobs found for pipeline ${parsed.pipeline_id} in project ${parsed.project_id}`);
+      }
+      const targetJob =
+        jobsList.find((j) => j.status === "failed") ||
+        jobsList.find((j) => j.status === "canceled") ||
+        jobsList.find((j) => j.status === "running") ||
+        jobsList[0];
+      targetJobId = targetJob.id;
+    }
+
+    if (!targetJobId) {
+      throw new Error("Either 'job_id' or 'pipeline_id' must be provided to fetch job trace.");
+    }
+
+    const rawLog = await gitlabRequest(`/projects/${pId}/jobs/${targetJobId}/trace`, {}, "text");
     if (parsed.tail_lines === 0 && !parsed.strip_ansi && !parsed.smart_failure) {
       return rawLog;
     }

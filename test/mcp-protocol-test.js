@@ -62,7 +62,7 @@ proc.stdout.on("data", async (data) => {
     } else if (msg.id === 2) {
       // Response to tools/list
       console.log(`[PASS] Received tools/list response with ${msg.result.tools.length} tools`);
-      assert.strictEqual(msg.result.tools.length, 5, `Expected exactly 5 tools, got ${msg.result.tools.length}`);
+      assert.strictEqual(msg.result.tools.length, 6, `Expected exactly 6 tools, got ${msg.result.tools.length}`);
 
       const names = msg.result.tools.map((t) => t.name);
       console.log("       Exposed tools:", names.join(", "));
@@ -71,6 +71,7 @@ proc.stdout.on("data", async (data) => {
       assert(names.includes("get_file_contents"), "Missing get_file_contents");
       assert(names.includes("get_project"), "Missing get_project");
       assert(names.includes("get_commit"), "Missing get_commit");
+      assert(names.includes("get_job_trace"), "Missing get_job_trace");
 
       // Now test calling gitlab_find_actions (default format: markdown)
       send({

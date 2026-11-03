@@ -5,6 +5,30 @@ You can pass either the numeric project ID or the URL/namespace path for `projec
 - Numeric ID: `31`
 - Namespace Path: `"2aim/avendoo-bridge"` (URL-encoding is automatically handled)
 
+## Fast-Path Action Reference (Skip Discovery)
+You can call `gitlab_execute_action` directly on Turn 1 for routine operations without running `gitlab_find_actions` first:
+
+| Action | Required Parameters (`*`) & Common Options | Purpose |
+| :--- | :--- | :--- |
+| `list_issues` | `project_id*`, `state` ('opened'/'closed'/'all'), `labels`, `per_page: 10`, `fields` | Query & filter issues |
+| `get_issue` | `project_id*`, `issue_iid*`, `fields` | Get single issue details |
+| `create_issue` | `project_id*`, `title*`, `description`, `labels`, `milestone_title`, `assignee_ids` | Open new issue |
+| `create_issue_note` | `project_id*`, `issue_iid*`, `body*` | Comment or post test verification on issue |
+| `list_merge_requests` | `project_id*`, `state` ('opened'/'merged'/'closed'/'all'), `per_page: 10`, `fields` | List MRs |
+| `get_merge_request` | `project_id*`, `merge_request_iid*`, `fields` | Inspect MR status & approvals |
+| `get_merge_request_changes` | `project_id*`, `merge_request_iid*`, `file_path`, `summary_only`, `include_lockfiles` | Inspect MR code diffs |
+| `create_merge_request` | `project_id*`, `title*`, `source_branch*`, `target_branch*`, `description` | Open new MR |
+| `list_pipelines` | `project_id*`, `ref`, `status` ('running'/'failed'/'success'), `per_page: 10`, `fields` | Inspect CI pipeline history |
+| `list_pipeline_jobs` | `project_id*`, `pipeline_id*`, `per_page: 10` | Find failing job in pipeline |
+| `get_job_trace` | `project_id*`, `job_id*`, `smart_failure: true`, `tail_lines: 200` | Extract error logs & stack traces |
+| `create_pipeline` | `project_id*`, `ref*`, `variables` | Trigger new pipeline run |
+| `create_commit` | `project_id*`, `branch*`, `commit_message*`, `files: [{ file_path*, content*, action* }]*` | Atomic multi-file remote commit |
+| `search_repositories` | `search`, `group`, `per_page: 10`, `fields` | Search projects & repos |
+| `create_repository` | `name*`, `description`, `visibility`, `import_url`, `mirror` | Create/import new repository |
+| `trigger_push_mirror_sync` | `project_id*`, `mirror_id*` | Force immediate push mirror sync |
+
+*Semantic aliases (`search_issues`, `create_project`, `run_pipeline`, `get_job_logs`, `get_mr`, `create_issue_comment`) are automatically resolved by the server.*
+
 ## Issues & Tasks
 - **Issue Numbering**: Always use the project-scoped `issue_iid` (e.g. `14` for `#14`), not the global internal database `id`.
 - **Milestones**: You can specify either `milestone_title` (e.g. `"Phase 2: Configuration & Security Hardening"`) or `milestone_id`. Titles are auto-resolved automatically.

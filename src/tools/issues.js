@@ -30,10 +30,12 @@ export const ListIssuesSchema = ProjectParamsSchema.extend({
   page: z.number().optional().default(1).describe("Page number for pagination"),
   per_page: z.number().min(1).max(100).optional().default(10).describe("Items per page (default: 10, max: 100)"),
   verbose: z.boolean().optional().default(false).describe("If true, returns full raw GitLab objects instead of clean summaries"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['iid', 'title', 'state'])"),
 });
 
 export const GetIssueSchema = ProjectParamsSchema.extend({
   issue_iid: z.number().describe("The project-scoped issue number as seen in UI (e.g. 14 for #14, NOT the global database id)"),
+  fields: z.array(z.string()).optional().describe("Optional list of specific field names to return, filtering out all other attributes to minimize tokens (e.g. ['iid', 'title', 'state'])"),
 });
 
 export const UpdateIssueSchema = ProjectParamsSchema.extend({
