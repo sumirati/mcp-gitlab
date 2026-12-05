@@ -437,6 +437,58 @@ try {
         { status: 200 }
       );
     }
+    if (u.includes("/projects/31/pipelines?") && method === "GET") {
+      const parsedUrl = new URL(u);
+      assert.deepStrictEqual(parsedUrl.searchParams.getAll("ids[]"), ["777", "778"]);
+      assert.deepStrictEqual(parsedUrl.searchParams.getAll("iids[]"), ["42"]);
+      return new Response(
+        JSON.stringify([
+          { id: 777, iid: 42, status: "success", ref: "main", sha: "1122334455667788", source: "parent_pipeline", created_at: "2026-11-20T10:00:00Z", web_url: "https://gitlab.example.com/group/demo/-/pipelines/777" },
+        ]),
+        { status: 200 }
+      );
+    }
+    if (u.endsWith("/runners/88") && method === "GET") {
+      return new Response(
+        JSON.stringify({
+          id: 88,
+          uuid: "runner-uuid-19-6",
+          description: "linux-arm64-runner",
+          ip_address: "192.0.2.12",
+          active: true,
+          paused: false,
+          is_shared: false,
+          runner_type: "project_type",
+          status: "online",
+          online: true,
+          contacted_at: "2026-11-20T10:00:00Z",
+          architecture: "arm64",
+          platform: "linux",
+          version: "19.6.0",
+          tag_list: ["docker"],
+          run_untagged: true,
+          locked: false,
+          access_level: "not_protected",
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.endsWith("/projects/31/releases") && method === "POST") {
+      return new Response(
+        JSON.stringify({
+          name: "v3.4.0",
+          tag_name: "v3.4.0",
+          description: "Release notes",
+          created_at: "2026-11-20T10:00:00Z",
+          released_at: "2026-11-20T10:00:00Z",
+          author: { username: "admin" },
+          commit: { id: "1122334455667788", short_id: "11223344" },
+          upcoming_release: false,
+          warnings: ["Evidence exceeds configured size limit and will not be collected."],
+        }),
+        { status: 201 }
+      );
+    }
     throw new Error(`Unexpected fetch in v3-test: ${method} ${u}`);
   };
 
@@ -508,7 +560,21 @@ try {
   assert.strictEqual(pipeline.yaml_errors, undefined, "get_pipeline must strip yaml_errors bloat");
   assert.strictEqual(pipeline._links, undefined, "get_pipeline must strip _links bloat");
 
-  console.log("[PASS] End-to-end executeAction() runtime checks passed (cancel/retry pipeline, directory tree fallback, delete/move commit, topics array, diff_refs, get_group, list_protected_branches, get_issue, get_pipeline)");
+  const filteredPipes = await executeAction("list_pipelines", { project_id: 31, ids: [777, 778], iids: [42] }, { format: "json" });
+  assert.strictEqual(filteredPipes.length, 1);
+  assert.strictEqual(filteredPipes[0].id, 777);
+
+  const runnerStatus = await executeAction("get_runner_status", { runner_id: 88 }, { format: "json" });
+  assert.strictEqual(runnerStatus.uuid, "runner-uuid-19-6");
+
+  const createdRelease = await executeAction(
+    "create_release",
+    { project_id: 31, name: "v3.4.0", tag_name: "v3.4.0", description: "Release notes" },
+    { format: "json" }
+  );
+  assert.deepStrictEqual(createdRelease.warnings, ["Evidence exceeds configured size limit and will not be collected."]);
+
+  console.log("[PASS] End-to-end executeAction() runtime checks passed (cancel/retry pipeline, directory tree fallback, delete/move commit, topics array, diff_refs, get_group, list_protected_branches, get_issue, get_pipeline, GitLab 19.6 pipelines ids/iids, runner uuid, release warnings)");
 } finally {
   globalThis.fetch = originalFetch;
 }

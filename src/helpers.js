@@ -145,6 +145,7 @@ export function summarizeRelease(r) {
     author: r.author ? r.author.username : null,
     commit_sha: r.commit ? (r.commit.short_id || (r.commit.id ? r.commit.id.slice(0, 8) : null)) : null,
     upcoming_release: Boolean(r.upcoming_release),
+    ...(Array.isArray(r.warnings) && r.warnings.length > 0 ? { warnings: r.warnings } : {}),
   };
 }
 
@@ -353,6 +354,7 @@ export function summarizeMirror(m) {
 export function summarizeRunner(r) {
   return {
     id: r.id,
+    ...(r.uuid ? { uuid: r.uuid } : {}),
     description: r.description,
     ip_address: r.ip_address,
     active: r.active,

@@ -12,6 +12,8 @@ export const ListPipelinesSchema = ProjectParamsSchema.extend({
     .optional()
     .describe("Filter pipelines by execution status"),
   sha: z.string().optional().describe("Filter pipelines by commit SHA"),
+  ids: z.array(z.number().int()).optional().describe("Filter pipelines by specific global pipeline IDs (GitLab 19.6+; also returns matching child pipelines)"),
+  iids: z.array(z.number().int()).optional().describe("Filter pipelines by specific project-scoped internal pipeline IIDs (GitLab 19.6+; also returns matching child pipelines)"),
   username: z.string().optional().describe("Filter pipelines by the username of the user who triggered it directly pushed upstream"),
   order_by: z.enum(["id", "status", "ref", "updated_at"]).optional().default("id").describe("Order pipelines by id, status, ref, or updated_at"),
   sort: z.enum(["asc", "desc"]).optional().default("desc").describe("Sort direction (default: desc)"),
@@ -172,6 +174,12 @@ export const pipelineHandlers = {
     if (parsed.ref) q.append("ref", parsed.ref);
     if (parsed.status) q.append("status", parsed.status);
     if (parsed.sha) q.append("sha", parsed.sha);
+    if (Array.isArray(parsed.ids)) {
+      for (const id of parsed.ids) q.append("ids[]", id.toString());
+    }
+    if (Array.isArray(parsed.iids)) {
+      for (const iid of parsed.iids) q.append("iids[]", iid.toString());
+    }
     if (parsed.username) q.append("username", parsed.username);
     if (parsed.order_by) q.append("order_by", parsed.order_by);
     if (parsed.sort) q.append("sort", parsed.sort);
